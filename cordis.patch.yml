@@ -1,0 +1,18 @@
+# ============================================================================
+# dsh-ark-plan-usage — DeepSeek Harness bundle patch
+#
+# Inserts this bundle's host (Node) entry into the Loader tree. The package's
+# main `index.js` exports a Typert Remote service (`arkPlanUsage`) that runs
+# the local `arkcli usage balance --type plan --format json` on demand with a
+# 5-minute in-memory cache; the package's `./client` export registers a UI
+# entry into the sidebar's `sidebar.footer.action` list slot and calls the
+# Remote over the gateway RPC channel.
+#
+# The node half scans enabled Loader entries for web `dsh.client` packages, so
+# no client-side row is needed here — the browser bundle is picked up from
+# package.json's `dsh.client` + `exports["./client"]` automatically.
+# ============================================================================
+
+- insert:
+    - id: dsh-ark-plan-usage
+      name: 'dsh-ark-plan-usage'
