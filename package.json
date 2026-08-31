@@ -4,6 +4,17 @@
   "description": "DeepSeek Harness (DSH) sidebar plugin: live Volcengine Ark Agent Plan usage (5h / weekly / monthly), fetched via the local arkcli.",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://github.com/Barry-Liu-001/dsh_ark_plan_usage#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Barry-Liu-001/dsh_ark_plan_usage.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Barry-Liu-001/dsh_ark_plan_usage/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
   "main": "./index.js",
   "exports": {
     ".": "./index.js",

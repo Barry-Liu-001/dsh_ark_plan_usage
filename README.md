@@ -16,15 +16,27 @@ DeepSeek Harness (DSH) 侧边栏插件：在 Web UI 左侧边栏底部实时展�
 
 ## 安装
 
-在仓库目录下把插件加入 web profile（`dsh plugin` 会转发给 pnpm，并自动写入 profile 的 bundles 列表）：
+`dsh plugin` 会转发给 pnpm 并自动把插件写入 profile 的 bundles 列表，所以 pnpm 支持的来源都可以装。任选一种：
 
 ```sh
-dsh plugin --profile web add /Users/bytedance/workspace/ark-5h-prompt/dsh-ark-plan-usage
+# 方式 A：直接从 GitHub 安装（无需发布，推荐）
+dsh plugin --profile web add github:Barry-Liu-001/dsh_ark_plan_usage
+
+# 方式 B：从 npm 安装（发布后可用，见下文「发布与分发」）
+dsh plugin --profile web add dsh-ark-plan-usage
+
+# 方式 C：本地 tgz 安装（离线 / 审计后安装）
+dsh plugin --profile web add ./dsh-ark-plan-usage-0.1.0.tgz
+
+# 方式 D：本地源码目录（插件开发，workspace link）
+dsh plugin --profile web add /path/to/dsh-ark-plan-usage
 ```
 
 然后重启 DSH Web（`dsh web` 或重新打开 DeepSeek Harness.app 会话），侧边栏底部即出现用量卡片。
 
 > 插件通过 `cordis.patch.yml` 向 Loader 树插入 Node 服务（`arkPlanUsage` Typert Remote），浏览器 bundle 由 package.json 的 `dsh.client` + `exports["./client"]` 自动发现并挂到 `sidebar.footer.action` 插槽。
+>
+> 方式 A/B/C 都会把包解包进 profile 的 `node_modules`，依赖可正常向上解析，无需任何额外操作；只有方式 D（源码 link）需要按文末「开发说明」补一个 `@deepseek-ai` 软链。
 
 ## 工作原理
 
@@ -72,6 +84,31 @@ ln -sfn ~/.dsh/profiles/node_modules/@deepseek-ai node_modules/@deepseek-ai
 ```sh
 dsh plugin --profile web remove dsh-ark-plan-usage
 ```
+
+## 发布与分发（维护者）
+
+插件零构建、零运行时 dependencies（DSH 宿主能力全部走 optional peerDependencies），所以三种分发方式都不需要编译步骤：
+
+```sh
+# 1) 打 tgz（产物 dsh-ark-plan-usage-<version>.tgz，只含 package.json files 白名单里的 6 个文件）
+npm pack
+#   → 附到 GitHub Release，用户用「方式 C」安装；也可直接发给同事
+
+# 2) 发布到 npm（公共 registry，所有人可装）
+npm login --registry https://registry.npmjs.org
+npm publish --registry https://registry.npmjs.org
+#   → 用户用「方式 B」：dsh plugin --profile web add dsh-ark-plan-usage
+
+# 3) 什么都不用发：代码推到 GitHub 后，用户直接用「方式 A」从 git 安装
+#   （本插件无 prepare 构建脚本，git 安装不会触发 pnpm 的 allowBuilds 拦截）
+```
+
+发布前检查清单：
+
+- [ ] `package.json` 的 `version` 已按 semver  bump（npm 不允许覆盖已发布版本）
+- [ ] `npm pack --dry-run` 确认 tarball 内容（应只有 LICENSE / README.md / client.js / cordis.patch.yml / index.js / package.json，不含 node_modules）
+- [ ] 改动已合入 `main` 并推送到 GitHub（方式 A 始终装默认分支最新代码）
+- [ ] 发布后在 GitHub 建同名 tag / Release（如 `v0.1.0`），tgz 可挂在 Release 资产里
 
 ## 文件说明
 
