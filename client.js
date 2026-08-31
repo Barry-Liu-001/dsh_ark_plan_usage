@@ -118,10 +118,14 @@ window.__ModuleLoader__.load({
 		};
 
 		// ----- helpers ----------------------------------------------------------
+		// Usage-level color thresholds (percent of quota used):
+		//   < 50% green · 50–80% yellow · ≥ 80% red
+		const WARN_PCT = 50;
+		const DANGER_PCT = 80;
 		function levelOf(percent) {
 			if (percent === null || percent === undefined || !Number.isFinite(percent)) return "neutral";
-			if (percent >= 70) return "red";
-			if (percent >= 30) return "yellow";
+			if (percent >= DANGER_PCT) return "red";
+			if (percent >= WARN_PCT) return "yellow";
 			return "green";
 		}
 
