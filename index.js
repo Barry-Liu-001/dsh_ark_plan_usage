@@ -22,6 +22,7 @@ import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes, matching the zsh widget
 const ARKCLI_TIMEOUT_MS = 20_000;
+const ARKCLI_LOGIN_TIMEOUT_MS = 5 * 60 * 1000; // browser SSO needs a human; allow 5 minutes
 
 /** Resolve the arkcli executable: explicit env override, common paths, then PATH. */
 function resolveArkcli() {
@@ -108,6 +109,99 @@ function runArkcliUsage(signal) {
       } catch (error) {
         finish({ ok: false, error: { code: "parse-failed", message: error instanceof Error ? error.message : String(error) } });
       }
+    });
+
+    if (signal) {
+      if (signal.aborted) {
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // already gone
+        }
+      } else {
+        signal.addEventListener("abort", () => {
+          try {
+            child.kill("SIGTERM");
+          } catch {
+            // already gone
+          }
+        }, { once: true });
+      }
+    }
+  });
+}
+
+/**
+ * Run `arkcli auth login volc-sso`. arkcli opens the system browser itself and
+ * serves a localhost OAuth callback, so from the user's perspective this is a
+ * one-click re-login: the card button spawns it, they approve in the browser,
+ * and the process exits 0. Never rejects — failures fold into the envelope.
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<{ ok: true } | { ok: false, error: { code: string, message: string } }>}
+ */
+function runArkcliLogin(signal) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timedOut = false;
+    let stdout = "";
+    let stderr = "";
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    let child;
+    try {
+      child = spawn(resolveArkcli(), ["auth", "login", "volc-sso"], {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: process.env,
+      });
+    } catch (error) {
+      finish({ ok: false, error: { code: "spawn-failed", message: error instanceof Error ? error.message : String(error) } });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // already gone
+      }
+    }, ARKCLI_LOGIN_TIMEOUT_MS);
+
+    child.stdout?.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr?.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", (error) => {
+      finish({ ok: false, error: { code: "arkcli-missing", message: error instanceof Error ? error.message : String(error) } });
+    });
+    child.on("close", (code) => {
+      if (timedOut) {
+        finish({ ok: false, error: { code: "timeout", message: "登录超时：5 分钟内未完成浏览器授权，请重试或在终端运行 arkcli auth login volc-sso" } });
+        return;
+      }
+      if (code !== 0) {
+        const message =
+          extractJsonError(stderr) ||
+          extractJsonError(stdout) ||
+          oneLine((stderr || stdout || "").trim(), 300);
+        finish({
+          ok: false,
+          error: {
+            code: "login-failed",
+            message: message || `arkcli auth login exited with code ${code}，请在终端运行 arkcli auth login volc-sso`,
+          },
+        });
+        return;
+      }
+      finish({ ok: true });
     });
 
     if (signal) {
@@ -254,6 +348,8 @@ class ArkPlanUsageService extends TypertRemoteService {
     this._cache = null;
     /** @type {Promise<object> | null} */
     this._inflight = null;
+    /** @type {Promise<object> | null} */
+    this._reloginInflight = null;
   }
 
   /** Current usage snapshot. Serves the 5-minute cache; folds errors into the envelope. */
@@ -275,6 +371,30 @@ class ArkPlanUsageService extends TypertRemoteService {
     this._cache = null;
     this._inflight = null;
     return this._fetchFresh(signal);
+  }
+
+  /**
+   * One-click re-login: spawn `arkcli auth login volc-sso` (arkcli opens the
+   * browser itself), and on success drop the cache so the next getUsage
+   * refetches. Single-flight — concurrent callers join the same login attempt.
+   * Returns `{ ok: true }` or `{ ok: false, error }`; never throws.
+   */
+  async relogin(signal) {
+    if (this._reloginInflight) return this._reloginInflight;
+    this._reloginInflight = this._relogin(signal).finally(() => {
+      this._reloginInflight = null;
+    });
+    return this._reloginInflight;
+  }
+
+  async _relogin(signal) {
+    const result = await runArkcliLogin(signal);
+    if (result.ok) {
+      this._cache = null;
+      this._inflight = null;
+      return { ok: true };
+    }
+    return { ok: false, error: result.error };
   }
 
   async _fetch(signal) {
@@ -325,6 +445,7 @@ function markRemoteMethod(cls, methodName, exportName) {
 
 markRemoteMethod(ArkPlanUsageService, "getUsage");
 markRemoteMethod(ArkPlanUsageService, "refreshUsage");
+markRemoteMethod(ArkPlanUsageService, "relogin");
 
-export { ArkPlanUsageService, classifyArkcliError };
+export { ArkPlanUsageService, classifyArkcliError, runArkcliLogin };
 export default ArkPlanUsageService;

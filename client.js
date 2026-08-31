@@ -45,7 +45,11 @@ window.__ModuleLoader__.load({
 .arku_periodBar{flex:1;height:4px;border-radius:2px;background:var(--dsw-alias-fill-l2);overflow:hidden}
 .arku_periodFill{height:100%;border-radius:2px}
 .arku_periodPct{flex:none;width:44px;text-align:right;font-family:var(--dsh-font-mono,var(--dsw-font-mono,monospace));font-variant-numeric:tabular-nums}
-.arku_error{color:var(--dsw-alias-label-error);font-size:11px;line-height:15px;white-space:normal}
+.arku_error{color:var(--dsw-alias-label-error);font-size:11px;line-height:15px;white-space:normal;display:flex;flex-direction:column;gap:4px}
+.arku_errorRow{display:flex;align-items:center;gap:6px;min-width:0}
+.arku_errorText{flex:1;min-width:0}
+.arku_reloginBtn{flex:none;padding:3px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-interactive-bg-hover,transparent);color:var(--dsw-alias-label-primary);font-size:11px;line-height:15px;cursor:pointer}
+.arku_reloginBtn:hover{border-color:var(--dsw-alias-state-warn-primary,#d97706);color:var(--dsw-alias-state-warn-label,#d97706)}
 .arku_rail{width:36px;height:36px;border:0;border-radius:50%;background:transparent;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0;color:var(--dsw-alias-label-secondary)}
 .arku_rail:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .arku_railPct{font-size:8px;line-height:10px;font-family:var(--dsh-font-mono,var(--dsw-font-mono,monospace));font-variant-numeric:tabular-nums;font-weight:600}
@@ -101,6 +105,15 @@ window.__ModuleLoader__.load({
 					parameters: [],
 					result: passThroughCodec("dsh-ark-plan-usage#ArkPlanUsageSnapshot"),
 				},
+				{
+					id: "dsh-ark-plan-usage#arkPlanUsage/relogin",
+					service: "arkPlanUsage",
+					namespace: "arkPlanUsage",
+					method: "relogin",
+					invocation: { kind: "direct" },
+					parameters: [],
+					result: passThroughCodec("dsh-ark-plan-usage#ArkPlanReloginResult"),
+				},
 			],
 		};
 
@@ -143,7 +156,8 @@ window.__ModuleLoader__.load({
 			if (!error) return "未知错误";
 			if (error.code === "arkcli-missing" || error.code === "spawn-failed") return "未找到 arkcli，请先安装并登录";
 			if (error.code === "timeout") return "arkcli 调用超时";
-			if (error.code === "arkcli-auth") return "arkcli 登录已过期，请在终端运行 arkcli auth login volc-sso 重新登录";
+			if (error.code === "arkcli-auth") return "arkcli 登录已过期，请点下方「重新登录」或在终端运行 arkcli auth login volc-sso";
+			if (error.code === "login-failed") return error.message || "重新登录失败，请在终端运行 arkcli auth login volc-sso";
 			// Host classifies known cases above; for anything else it forwards arkcli's own message.
 			if (error.message) return error.message;
 			return "arkcli 查询失败（未登录或未订阅 Agent Plan）";
@@ -184,6 +198,20 @@ window.__ModuleLoader__.load({
 			return { status: "ready", data: value, fetchedAt: value.fetchedAt ?? Date.now() };
 		}
 
+		async function callRelogin(ctx) {
+			const remote = ctx.remote?.arkPlanUsage;
+			if (!remote || typeof remote.relogin !== "function") {
+				return { ok: false, error: { code: "remote-unavailable", message: "arkPlanUsage remote 未挂载" } };
+			}
+			try {
+				const answered = await remote.relogin();
+				if (answered && answered.ok === true) return { ok: true };
+				return { ok: false, error: answered?.error || { code: "login-failed", message: "重新登录失败" } };
+			} catch (error) {
+				return { ok: false, error: { code: "rpc-failed", message: error instanceof Error ? error.message : String(error) } };
+			}
+		}
+
 		// ----- data hook (provided to the slot component via inject) ------------
 		function createUseUsage(ctx) {
 			return function useArkUsage() {
@@ -201,6 +229,18 @@ window.__ModuleLoader__.load({
 						setState(result);
 					}
 				}, []);
+
+				const relogin = useCallback(async () => {
+					// keep the last snapshot on screen while the browser SSO flow runs
+					setState((prev) => ({ status: "relogging", data: prev.data }));
+					const result = await callRelogin(ctx);
+					if (!mounted.current) return;
+					if (result.ok) {
+						await load(true);
+					} else {
+						setState((prev) => ({ status: "error", error: result.error, data: prev.data }));
+					}
+				}, [load]);
 
 				useEffect(() => {
 					mounted.current = true;
@@ -224,7 +264,7 @@ window.__ModuleLoader__.load({
 					};
 				}, [load]);
 
-				return { state, refresh: () => load(true) };
+				return { state, refresh: () => load(true), relogin };
 			};
 		}
 
@@ -249,8 +289,9 @@ window.__ModuleLoader__.load({
 			);
 		}
 
-		function UsageCard({ state, onRefresh }) {
+		function UsageCard({ state, onRefresh, onRelogin }) {
 			const loading = state.status === "loading";
+			const relogging = state.status === "relogging";
 			const data = state.data;
 			const item = data?.item;
 			const periods = item?.periods || [];
@@ -270,15 +311,30 @@ window.__ModuleLoader__.load({
 				error ? "提示：" + errorToText(error) : null,
 			].filter(Boolean).join("\n");
 
+			// div[role=button] rather than <button>: the error area contains a nested
+			// 「重新登录」button, and interactive elements cannot nest in HTML.
 			return h(
-				"button",
-				{ type: "button", className: "arku_card", title, onClick: onRefresh, "aria-label": "刷新 Ark Agent Plan 用量" },
+				"div",
+				{
+					role: "button",
+					tabIndex: 0,
+					className: "arku_card",
+					title,
+					onClick: onRefresh,
+					onKeyDown: (event) => {
+						if (event.key === "Enter" || event.key === " ") {
+							event.preventDefault();
+							onRefresh();
+						}
+					},
+					"aria-label": "刷新 Ark Agent Plan 用量",
+				},
 				h(
 					"div",
 					{ className: "arku_titleRow" },
 					h(Hexagon, { size: 16, className: "arku_hex" + (level === "neutral" ? "" : " arku_" + level) }),
 					h("span", { className: "arku_title" }, "Agent Plan 用量"),
-					loading
+					loading || relogging
 						? h("span", { className: "arku_spin", "aria-label": "加载中" })
 						: h("span", { className: "arku_pct" + (level === "neutral" ? "" : " arku_" + level) }, formatPercent(pct)),
 				),
@@ -312,9 +368,42 @@ window.__ModuleLoader__.load({
 								.map((p) => h(PeriodRow, { key: p.label, period: p })),
 						)
 					: null,
-				error && !loading
-					? h("div", { className: "arku_error" }, errorToText(error))
-					: null,
+				relogging
+					? h(
+							"div",
+							{ className: "arku_error", style: { color: "var(--dsw-alias-label-secondary)" } },
+							h(
+								"div",
+								{ className: "arku_errorRow" },
+								h("span", { className: "arku_spin", "aria-label": "登录中" }),
+								h("span", { className: "arku_errorText" }, "正在打开浏览器，请在弹出的页面中完成火山 SSO 授权…"),
+							),
+						)
+					: error && !loading
+						? h(
+								"div",
+								{ className: "arku_error" },
+								h(
+									"div",
+									{ className: "arku_errorRow" },
+									h("span", { className: "arku_errorText" }, errorToText(error)),
+									error.code === "arkcli-auth" || error.code === "login-failed"
+										? h(
+												"button",
+												{
+													type: "button",
+													className: "arku_reloginBtn",
+													onClick: (event) => {
+														event.stopPropagation();
+														onRelogin?.();
+													},
+												},
+												"重新登录",
+											)
+										: null,
+								),
+							)
+						: null,
 			);
 		}
 
@@ -341,7 +430,7 @@ window.__ModuleLoader__.load({
 		function ArkUsageFooter({ wide, useUsage }) {
 			const hook = useUsage();
 			return wide
-				? h(UsageCard, { state: hook.state, onRefresh: hook.refresh })
+				? h(UsageCard, { state: hook.state, onRefresh: hook.refresh, onRelogin: hook.relogin })
 				: h(RailButton, { state: hook.state, onRefresh: hook.refresh });
 		}
 

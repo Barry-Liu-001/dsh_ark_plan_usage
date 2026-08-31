@@ -6,6 +6,7 @@ DeepSeek Harness (DSH) 侧边栏插件：在 Web UI 左侧边栏底部实时展�
 - 侧边栏收起（轨道模式）：六边形小图标 + 百分比，hover 显示完整信息
 - 🟢 <30% 绿色 / 🟡 30–70% 黄色 / 🔴 ≥70% 红色（与终端挂件阈值一致）
 - 服务端 **5 分钟内存缓存**（和 arkcli 调用节奏一致），点击卡片立即强制刷新；拉取失败时保留旧数据并标注 `stale`
+- SSO 过期**一键重登录**：卡片错误区出现「重新登录」按钮，点击后 host 拉起 `arkcli auth login volc-sso`（自动打开浏览器），授权完成自动刷新数据；5 分钟超时、单飞防重复，无需开终端（OAuth 授权本身仍需在浏览器点同意，无法完全静默）
 - 零构建：Node 端是普通 ESM，浏览器端是手写的 client factory 经典脚本（React 由 DSH shell 注入）
 
 ## 前置条件
@@ -43,7 +44,8 @@ Node 端 ArkPlanUsageService（dsh-ark-plan-usage/index.js）
 | 场景 | 表现 |
 |------|------|
 | 未安装 / 找不到 arkcli | 卡片红色提示「未找到 arkcli，请先安装并登录」 |
-| SSO 凭证过期（refresh_token 失效） | 「arkcli 登录已过期，请在终端运行 arkcli auth login volc-sso 重新登录」（host 解析 arkcli stderr 里的结构化 JSON 错误并分类） |
+| SSO 凭证过期（refresh_token 失效） | 提示登录已过期并显示「重新登录」按钮（host 解析 arkcli stderr 里的结构化 JSON 错误并分类为 `arkcli-auth`）；点按钮即一键重登录 |
+| 一键重登录中 / 失败 | 浏览器授权期间显示「正在打开浏览器…」spinner；5 分钟超时或失败时给出提示，可重试或回退终端 `arkcli auth login volc-sso` |
 | 其他 arkcli 失败（未订阅 / 后端错误） | 展示 arkcli 返回的原始错误信息（单行裁剪） |
 | 调用超时 | 旧数据显示 `stale`；无旧数据时提示超时 |
 | 刷新失败 | 保留屏幕上的旧数据 |
@@ -75,7 +77,7 @@ dsh plugin --profile web remove dsh-ark-plan-usage
 
 | 文件 | 作用 |
 |------|------|
-| `index.js` | Node 端 Typert Remote 服务：arkcli 调用、缓存、错误降级 |
-| `client.js` | 浏览器端 bundle：注册 `sidebar.footer.action` 插槽 UI + RPC 调用 |
+| `index.js` | Node 端 Typert Remote 服务：arkcli 用量调用、5 分钟缓存、错误分类降级、一键重登录（spawn `auth login volc-sso`） |
+| `client.js` | 浏览器端 bundle：注册 `sidebar.footer.action` 插槽 UI（用量卡片 + 「重新登录」按钮）与 RPC 调用 |
 | `cordis.patch.yml` | 向 Loader 树插入本插件的 Node 条目 |
 | `package.json` | 插件清单（`dsh.bundle.patch` + `dsh.client`） |
