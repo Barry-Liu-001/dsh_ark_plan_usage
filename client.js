@@ -143,9 +143,10 @@ window.__ModuleLoader__.load({
 			if (!error) return "未知错误";
 			if (error.code === "arkcli-missing" || error.code === "spawn-failed") return "未找到 arkcli，请先安装并登录";
 			if (error.code === "timeout") return "arkcli 调用超时";
-			if (error.code === "arkcli-failed") return "arkcli 查询失败（未登录或未订阅 Agent Plan）";
+			if (error.code === "arkcli-auth") return "arkcli 登录已过期，请在终端运行 arkcli auth login volc-sso 重新登录";
+			// Host classifies known cases above; for anything else it forwards arkcli's own message.
 			if (error.message) return error.message;
-			return String(error);
+			return "arkcli 查询失败（未登录或未订阅 Agent Plan）";
 		}
 
 		function Hexagon({ size, className }) {

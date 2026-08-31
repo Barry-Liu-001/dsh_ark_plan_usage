@@ -43,7 +43,8 @@ Node 端 ArkPlanUsageService（dsh-ark-plan-usage/index.js）
 | 场景 | 表现 |
 |------|------|
 | 未安装 / 找不到 arkcli | 卡片红色提示「未找到 arkcli，请先安装并登录」 |
-| arkcli 未登录 / 无订阅 | 「arkcli 查询失败（未登录或未订阅 Agent Plan）」 |
+| SSO 凭证过期（refresh_token 失效） | 「arkcli 登录已过期，请在终端运行 arkcli auth login volc-sso 重新登录」（host 解析 arkcli stderr 里的结构化 JSON 错误并分类） |
+| 其他 arkcli 失败（未订阅 / 后端错误） | 展示 arkcli 返回的原始错误信息（单行裁剪） |
 | 调用超时 | 旧数据显示 `stale`；无旧数据时提示超时 |
 | 刷新失败 | 保留屏幕上的旧数据 |
 

@@ -100,14 +100,7 @@ function runArkcliUsage(signal) {
         return;
       }
       if (code !== 0) {
-        const detail = (stderr || stdout).trim().slice(-400);
-        finish({
-          ok: false,
-          error: {
-            code: "arkcli-failed",
-            message: detail || `arkcli exited with code ${code} (is arkcli installed and logged in?)`,
-          },
-        });
+        finish({ ok: false, error: classifyArkcliError(stderr, stdout, code) });
         return;
       }
       try {
@@ -135,6 +128,78 @@ function runArkcliUsage(signal) {
       }
     }
   });
+}
+
+/**
+ * Turn arkcli's non-zero exit into a structured, actionable error.
+ *
+ * arkcli prints failures as pretty JSON (`{ ok:false, error:{ type, message } }`)
+ * on **stderr**, sometimes followed by non-JSON banners (e.g. upgrade notices),
+ * so a naive tail slice can land on the banner. We parse the first balanced
+ * JSON object out of the combined output, then classify known failure classes:
+ * expired SSO credentials get `arkcli-auth` with a re-login hint; everything
+ * else gets the real message (one line) instead of a generic guess.
+ */
+function classifyArkcliError(stderr, stdout, code) {
+  const message =
+    extractJsonError(stderr) ||
+    extractJsonError(stdout) ||
+    oneLine((stderr || stdout || "").trim(), 300);
+
+  if (/requires .*sso|auth login|refresh_token|sts 续期|token 交换|未登录|not logged ?in/i.test(message)) {
+    return {
+      code: "arkcli-auth",
+      message: "arkcli 登录已过期，请在终端运行 arkcli auth login volc-sso 重新登录",
+    };
+  }
+  if (message) {
+    return { code: "arkcli-failed", message };
+  }
+  return {
+    code: "arkcli-failed",
+    message: `arkcli exited with code ${code} (is arkcli installed and logged in?)`,
+  };
+}
+
+/** Extract `error.message` from a JSON blob, tolerating trailing non-JSON lines. */
+function extractJsonError(text) {
+  if (!text) return null;
+  const candidates = [];
+  try {
+    candidates.push(JSON.parse(text));
+  } catch {
+    // Walk the first balanced {...} (arkcli content contains no braces in strings).
+    const start = text.indexOf("{");
+    if (start >= 0) {
+      let depth = 0;
+      for (let i = start; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === "{") depth += 1;
+        else if (ch === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            try {
+              candidates.push(JSON.parse(text.slice(start, i + 1)));
+            } catch {
+              // not JSON; ignore
+            }
+            break;
+          }
+        }
+      }
+    }
+  }
+  for (const candidate of candidates) {
+    const msg = candidate?.error?.message ?? candidate?.message;
+    if (typeof msg === "string" && msg.trim()) return msg.trim();
+  }
+  return null;
+}
+
+/** Collapse whitespace and truncate so the RPC envelope stays JSON-safe and card-sized. */
+function oneLine(text, max) {
+  const line = String(text).replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
 /**
@@ -261,5 +326,5 @@ function markRemoteMethod(cls, methodName, exportName) {
 markRemoteMethod(ArkPlanUsageService, "getUsage");
 markRemoteMethod(ArkPlanUsageService, "refreshUsage");
 
-export { ArkPlanUsageService };
+export { ArkPlanUsageService, classifyArkcliError };
 export default ArkPlanUsageService;
